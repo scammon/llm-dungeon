@@ -23,6 +23,15 @@ from backend.api import router
 
 app = FastAPI(title="llm-dungeon")
 
+# Never let the CDN cache a 404: during rolling deploys an asset request can
+# hit the old pod and 404, and a cached 404 would outlive the rollout by hours.
+@app.middleware("http")
+async def no_store_on_404(request, call_next):
+    response = await call_next(request)
+    if response.status_code == 404:
+        response.headers["Cache-Control"] = "no-store"
+    return response
+
 # Same-origin in prod; permissive CORS only helps local dev (vite on :5173).
 app.add_middleware(
     CORSMiddleware,
