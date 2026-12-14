@@ -17,7 +17,7 @@ export default {
   name: 'SpriteImg',
   props: {
     file: { type: String, required: true },
-    alt: { type: String, default: '' },
+    alt: { type: String, default: 'sprite' },
     size: { type: Number, default: 96 },
   },
   computed: {
