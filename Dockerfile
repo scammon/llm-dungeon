@@ -6,6 +6,14 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
+# ---- Stage 1b: build the Vue 2D crawler frontend (served at /crawler) ----
+FROM node:20-alpine AS crawler
+WORKDIR /build
+COPY crawler/package.json crawler/package-lock.json ./
+RUN npm ci
+COPY crawler/ ./
+RUN npm run build
+
 # ---- Stage 2: Python backend that serves the built SPA ----
 FROM python:3.12-slim
 WORKDIR /app
@@ -22,6 +30,8 @@ COPY backend/ ./backend/
 
 # Built frontend (served by backend.main)
 COPY --from=frontend /build/dist ./frontend/dist/
+# Vue 2D crawler (served at /crawler)
+COPY --from=crawler /build/dist ./crawler/dist/
 
 # Listen on the platform-assigned host/port (Dailey injects HOST + PORT).
 # Falls back to 0.0.0.0:8000 for local runs.

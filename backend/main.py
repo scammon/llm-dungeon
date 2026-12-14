@@ -49,6 +49,23 @@ def health():
 # ---------------------------------------------------------------------------
 _REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DIST = os.path.join(_REPO_ROOT, "frontend", "dist")
+CRAWLER_DIST = os.path.join(_REPO_ROOT, "crawler", "dist")
+
+# Vue 2D crawler at /crawler (registered before the React catch-all below).
+if os.path.isdir(CRAWLER_DIST):
+    crawler_assets = os.path.join(CRAWLER_DIST, "assets")
+    if os.path.isdir(crawler_assets):
+        app.mount("/crawler/assets", StaticFiles(directory=crawler_assets), name="crawler-assets")
+
+    @app.get("/crawler")
+    @app.get("/crawler/{path:path}")
+    def crawler_spa(path: str = ""):
+        if path.startswith("api/"):
+            return JSONResponse({"detail": "Not found"}, status_code=404)
+        candidate = os.path.join(CRAWLER_DIST, path)
+        if path and os.path.isfile(candidate):
+            return FileResponse(candidate)
+        return FileResponse(os.path.join(CRAWLER_DIST, "index.html"))
 
 if os.path.isdir(DIST):
     assets = os.path.join(DIST, "assets")
