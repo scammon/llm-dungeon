@@ -40,15 +40,44 @@
         <text v-if="r.is_exit" class="map-badge" :x="TW / 2 - 8" :y="-TH / 2 + 12">▼</text>
         <text v-if="r.is_boss" class="map-badge boss" :x="-TW / 2 + 8" :y="-TH / 2 + 12">💀</text>
 
-        <!-- contents of the current room -->
+        <!-- contents of the current room (tap to interact) -->
         <template v-if="r.is_current && room">
-          <circle v-for="(m, i) in room.monsters" :key="'m' + i"
-            :cx="-TW / 2 + 10 + i * 12" :cy="TH / 2 - 8" r="4" class="dot monster" />
-          <circle v-for="(n, i) in room.npcs" :key="'n' + i"
-            :cx="-TW / 2 + 10 + i * 12" :cy="-TH / 2 + 8" r="4" class="dot npc" />
-          <circle v-if="room.item_count" :cx="TW / 2 - 10" :cy="TH / 2 - 8" r="4" class="dot item" />
-          <circle v-if="room.tome_count" :cx="TW / 2 - 10" :cy="-TH / 2 + 8" r="4" class="dot tome" />
-          <circle v-if="room.has_lore" :cx="0" :cy="TH / 2 - 8" r="4" class="dot lore" />
+          <g
+            v-for="(m, i) in room.monsters" :key="'m' + i"
+            class="dot-hit"
+            :transform="`translate(${-TW / 2 + 11 + i * 15},${TH / 2 - 9})`"
+            @click.stop="$emit('interact', { kind: 'monster', name: m.name })"
+          >
+            <circle r="10" fill="transparent" />
+            <circle r="4.5" class="dot monster" />
+          </g>
+          <g
+            v-for="(n, i) in room.npcs" :key="'n' + i"
+            class="dot-hit"
+            :transform="`translate(${-TW / 2 + 11 + i * 15},${-TH / 2 + 9})`"
+            @click.stop="$emit('interact', { kind: 'npc', name: n.name })"
+          >
+            <circle r="10" fill="transparent" />
+            <circle r="4.5" class="dot npc" />
+          </g>
+          <g v-if="room.item_count" class="dot-hit"
+            :transform="`translate(${TW / 2 - 11},${TH / 2 - 9})`"
+            @click.stop="$emit('interact', { kind: 'item' })">
+            <circle r="10" fill="transparent" />
+            <circle r="4.5" class="dot item" />
+          </g>
+          <g v-if="room.tome_count" class="dot-hit"
+            :transform="`translate(${TW / 2 - 11},${-TH / 2 + 9})`"
+            @click.stop="$emit('interact', { kind: 'tome' })">
+            <circle r="10" fill="transparent" />
+            <circle r="4.5" class="dot tome" />
+          </g>
+          <g v-if="room.has_lore" class="dot-hit"
+            :transform="`translate(0,${TH / 2 - 9})`"
+            @click.stop="$emit('interact', { kind: 'lore' })">
+            <circle r="10" fill="transparent" />
+            <circle r="4.5" class="dot lore" />
+          </g>
         </template>
       </g>
 
@@ -100,7 +129,7 @@ export default {
     highlight: { type: String, default: null },
     gamepadOn: { type: Boolean, default: false },
   },
-  emits: ['select', 'moveDoor'],
+  emits: ['select', 'moveDoor', 'interact'],
   setup() {
     return { TW, TH }
   },
@@ -229,6 +258,13 @@ export default {
 .map-badge { font-size: 11px; fill: #ffd27a; }
 .map-badge.boss { fill: #ff6b5e; }
 .dot { stroke: #0b0908; stroke-width: 1; }
+.dot-hit { cursor: pointer; }
+.dot-hit:hover .dot,
+.dot-hit:active .dot {
+  stroke: #ffd27a;
+  stroke-width: 2;
+  filter: drop-shadow(0 0 4px rgba(255, 210, 122, 0.8));
+}
 .dot.monster { fill: #d33; }
 .dot.npc { fill: #5dbb63; }
 .dot.item { fill: #e8c34a; }

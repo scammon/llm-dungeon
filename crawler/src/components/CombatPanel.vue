@@ -11,7 +11,8 @@
         v-for="m in combat.monsters" :key="m.n"
         class="monster"
         :class="{ target: target === m.n, boss: m.is_boss }"
-        @click="target = m.n"
+        :title="target === m.n ? 'Tap again to attack' : 'Tap to target'"
+        @click="onMonsterTap(m.n)"
       >
         <div class="m-name">{{ m.is_boss ? '👑 ' : '' }}{{ m.name }}</div>
         <div class="bar"><div class="fill" :style="{ width: hpPct(m) }"></div></div>
@@ -84,6 +85,11 @@ export default {
   },
   methods: {
     hpPct(m) { return `${Math.max(0, (m.hp / m.max_hp) * 100)}%` },
+    onMonsterTap(n) {
+      // First tap targets, second tap on the same monster attacks.
+      if (this.target === n) this.attack()
+      else this.target = n
+    },
     attack() { this.$emit('act', { type: 'attack', n: this.target }) },
     cast() {
       const s = this.currentSpell

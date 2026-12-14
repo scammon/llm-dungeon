@@ -24,6 +24,13 @@
         <p><b>Start</b> — flee (combat) · pack (explore)</p>
       </div>
       <div class="help-col">
+        <h4>Touch / mouse</h4>
+        <p><b>Tap room / ? stub</b> — move there</p>
+        <p><b>Tap NPC dot</b> — talk · <b>monster dot</b> — attack/examine</p>
+        <p><b>Tap tablet/tome dot</b> — examine</p>
+        <p><b>Tap monster card</b> — target, tap again — attack</p>
+      </div>
+      <div class="help-col">
         <h4>Keyboard</h4>
         <p><b>Arrows / WASD</b> — move &amp; aim / target</p>
         <p><b>Enter / Z</b> — confirm / attack</p>
@@ -61,6 +68,7 @@
             :gamepad-on="pad.connected.value"
             @select="moveToRoom"
             @move-door="moveDoorN"
+            @interact="onInteract"
           />
           <CombatPanel
             v-if="snap.combat"
@@ -269,6 +277,42 @@ export default {
       act({ type: 'move', n })
     }
 
+    /** Tap/click on a room entity: NPC → talk, monster → attack (combat) or
+     * examine, item/tome/tablet → examine. */
+    function onInteract(payload) {
+      if (busy.value) return
+      const s = snap.value
+      if (!s) return
+      if (s.screen === 'combat') {
+        if (payload.kind === 'monster' && combat.value) {
+          const m = s.combat.monsters.find((m) => m.name === payload.name)
+          if (m) {
+            combat.value.target = m.n
+            combat.value.attack()
+          }
+        }
+        return
+      }
+      if (s.screen !== 'explore') return
+      switch (payload.kind) {
+        case 'npc':
+          act({ type: 'talk', npc: payload.name })
+          break
+        case 'monster':
+          act({ type: 'examine', text: payload.name })
+          break
+        case 'item':
+          act({ type: 'examine', text: 'the items on the ground' })
+          break
+        case 'tome':
+          act({ type: 'examine', text: 'the spell tome' })
+          break
+        case 'lore':
+          act({ type: 'examine', text: 'the inscribed tablet' })
+          break
+      }
+    }
+
     function cycleHighlight(d) {
       const cands = candidates()
       if (!cands.length) return
@@ -331,7 +375,7 @@ export default {
     return {
       snap, busy, streamText, error, act, quit,
       highlight, packOpen, helpOpen, combat, pad,
-      moveToRoom, moveByDoor, moveDoorN,
+      moveToRoom, moveByDoor, moveDoorN, onInteract,
     }
   },
 }

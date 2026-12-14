@@ -119,4 +119,11 @@ html, body { height: 100%; }
 
 .muted { color: #9a8d7d; }
 .small { font-size: 12px; }
+
+/* touch devices: comfortable tap targets */
+@media (pointer: coarse) {
+  .btn { min-height: 42px; }
+  .btn-tiny { min-height: 34px; padding: 6px 12px; }
+  .freeform input, .new-save input { min-height: 42px; }
+}
 </style>
