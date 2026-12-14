@@ -3,6 +3,7 @@ import type { Action, Snapshot } from "../types";
 import { Icon } from "./Icon";
 import { Sprite } from "./Sprite";
 import { DungeonView } from "./DungeonView";
+import { useHpFlashMap } from "../useHpFlash";
 
 function needsTarget(kind: string, aoe: boolean): boolean {
   return (kind === "damage" || kind === "debuff" || kind === "control") && !aoe;
@@ -18,6 +19,9 @@ export function Combat({ snap, onAction }: { snap: Snapshot; onAction: (a: Actio
   const consumables = player.inventory.filter((i) => i.slot === "consumable");
   const mons = combat.monsters;
 
+  // Flash + floating numbers when a monster's HP changes between renders.
+  const fx = useHpFlashMap(mons.map((m) => ({ key: m.name, value: m.hp })));
+
   const selSpell = spells.find((s) => s.id === spell);
   const needTgt = selSpell ? needsTarget(selSpell.kind, selSpell.aoe) : false;
 
@@ -29,27 +33,38 @@ export function Combat({ snap, onAction }: { snap: Snapshot; onAction: (a: Actio
       </div>
 
       <DungeonView roomType={snap.room?.type}>
-        {mons.map((m) => (
-          <div key={m.n} className={`actor actor-monster ${m.is_boss ? "boss" : ""}`}>
-            <Sprite name={m.name} size={m.is_boss ? 188 : 148} />
-            <div className="actor-name">
-              {m.name}
-              {m.is_boss && <em className="boss-tag">BOSS</em>}
+        {mons.map((m) => {
+          const f = fx[m.name];
+          return (
+            <div
+              key={m.n}
+              className={`actor actor-monster ${m.is_boss ? "boss" : ""} ${f ? `fx-${f.kind}` : ""}`}
+            >
+              {f && (
+                <span className={`hp-float ${f.kind === "hit" ? "down" : "up"}`}>
+                  {f.delta > 0 ? `+${f.delta}` : f.delta}
+                </span>
+              )}
+              <Sprite name={m.name} size={m.is_boss ? 188 : 148} />
+              <div className="actor-name">
+                {m.name}
+                {m.is_boss && <em className="boss-tag">BOSS</em>}
+              </div>
+              <div className={`bar bar-sm${f ? ` bar-${f.kind}` : ""}`}>
+                <div
+                  className="bar-fill"
+                  style={{ width: `${(m.hp / m.max_hp) * 100}%`, background: "var(--hp)" }}
+                />
+                <span className="bar-label">
+                  {m.hp}/{m.max_hp}
+                </span>
+              </div>
+              {m.status.length > 0 && (
+                <div className="actor-status muted small">{m.status.join(", ")}</div>
+              )}
             </div>
-            <div className="bar bar-sm">
-              <div
-                className="bar-fill"
-                style={{ width: `${(m.hp / m.max_hp) * 100}%`, background: "var(--hp)" }}
-              />
-              <span className="bar-label">
-                {m.hp}/{m.max_hp}
-              </span>
-            </div>
-            {m.status.length > 0 && (
-              <div className="actor-status muted small">{m.status.join(", ")}</div>
-            )}
-          </div>
-        ))}
+          );
+        })}
       </DungeonView>
 
       <div className="combat-actions">
