@@ -466,10 +466,34 @@ class Engine:
             flavor = data.ROOM_FLAVOR.get(room["type"], "a dark room")
             fb = f"{flavor}, at depth {self.depth}."
             if self.narrator.ready():
-                room["scene"] = self.narrator.room_scene(flavor, self.depth) or fb
+                details = self._room_details(room)
+                room["scene"] = self.narrator.room_scene(flavor, self.depth, details) or fb
             else:
                 room["scene"] = fb
         return room["scene"]
+
+    def _room_details(self, room):
+        """Concrete facts about what is actually in this room, so the narrator
+        describes real things instead of empty atmosphere."""
+        bits = []
+        npcs = [n["name"] for n in room["npcs"] if n["alive"]]
+        if npcs:
+            bits.append("present: " + ", ".join(npcs))
+        mons = [m["name"] for m in room["monsters"] if m["alive"]]
+        if mons:
+            bits.append("threats: " + ", ".join(mons))
+        if room["items"]:
+            bits.append(f"{len(room['items'])} item(s) on the ground")
+        if room["tomes"]:
+            bits.append("a spell tome")
+        if room["lore"]:
+            bits.append("an inscribed tablet")
+        types = [self.floor["rooms"][c]["type"] for c in room["connections"]]
+        if types:
+            bits.append("doors lead to: " + ", ".join(types))
+        if room["id"] == self.floor["exit_room"] and self.depth < config.MAX_FLOORS:
+            bits.append("stairs down")
+        return "; ".join(bits) if bits else None
 
     def _loot_room(self, room):
         for it in room["items"]:
@@ -671,11 +695,15 @@ class Engine:
             self._adjust_rapport(npc, delta)
         npc.setdefault("history", []).append({"who": "player", "text": line})
 
+        # One real lore fragment the NPC can ground a clue in (so hints point
+        # at something that exists instead of invented atmosphere).
+        secret = self._npc_secret()
         if self.narrator.ready():
             reply, action = self.narrator.npc_dialogue(
                 npc["name"], npc["persona"], line, room_desc,
                 history=npc.get("history"), rapport=npc.get("rapport", 0),
-                facts=self._npc_facts(npc), on_chunk=self._emit)
+                facts=self._npc_facts(npc),
+                secret=(secret[1] if secret else None), on_chunk=self._emit)
             reply = reply or f"{npc['name']} regards you silently."
         else:
             reply = f"{npc['name']} regards you. (narrator offline — dialogue is limited.)"
@@ -683,7 +711,7 @@ class Engine:
         npc.setdefault("history", []).append({"who": "npc", "text": reply})
         self._feed("npc", f"{npc['name']}: {reply}")
 
-        self._apply_npc_action(npc, action)
+        self._apply_npc_action(npc, action, secret_key=(secret[0] if secret else None))
         if npc["role"] == "lore" and self.rng.random() < 0.6:
             self._soul_lore(npc)
         if npc["role"] == "shop" and not npc.get("greeted"):
@@ -692,6 +720,15 @@ class Engine:
         if (npc.get("rapport", 0) >= 2 and not npc.get("quest")
                 and self.rng.random() < 0.35):
             self._offer_quest(npc)
+
+    def _npc_secret(self):
+        """One undiscovered lore fragment (key, text) an NPC may reference."""
+        pool = [k for k in data.LORE if k not in self.meta.codex]
+        if not pool:
+            return None
+        key = self.rng.choice(pool)
+        title, seed = data.LORE[key]
+        return key, f"{title}: {seed}"
 
     def _npc_scene(self, npcs, line, room_desc):
         """Several NPCs in one room: they react to the player (and each other)."""
@@ -736,14 +773,19 @@ class Engine:
             facts.append(f"you asked them for: {q['desc']}")
         return facts
 
-    def _apply_npc_action(self, npc, action):
+    def _apply_npc_action(self, npc, action, secret_key=None):
         """Validate and apply a structured intent from the LLM. The engine is
         the only authority on game state; unknown actions are ignored."""
         if not action:
             return
         t = action.get("type")
         if t == "hint":
-            self._soul_lore(npc)
+            # Reveal the exact fragment the NPC was grounded in, so the clue
+            # it spoke about matches what the player learns.
+            if secret_key and secret_key not in self.meta.codex:
+                self._discover_lore(secret_key)
+            else:
+                self._soul_lore(npc)
         elif t == "discount":
             pct = 10 + self.rng.choice([0, 5, 10, 15])
             npc["discount_pct"] = max(npc.get("discount_pct", 0), pct)

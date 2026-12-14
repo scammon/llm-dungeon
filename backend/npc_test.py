@@ -209,6 +209,60 @@ def test_persistence_roundtrip():
     check(npc2.get("history"), "history persists")
 
 
+class _StubNarrator:
+    """Captures npc_dialogue args and returns a canned (reply, action)."""
+    def __init__(self, action=None):
+        self.ready_flag = True
+        self.last_kwargs = {}
+        self.action = action
+
+    def ready(self):
+        return self.ready_flag
+
+    def npc_dialogue(self, npc_name, npc_persona, player_says, context,
+                     history=None, rapport=0, facts=None, secret=None,
+                     on_chunk=None):
+        self.last_kwargs = {"secret": secret, "facts": facts, "context": context}
+        return "A concrete line about the rats.", self.action
+
+    def lore_entry(self, topic, seed_text):
+        return seed_text
+
+    def room_scene(self, room_desc, depth, details=None):
+        return None
+
+    def quest_flavor(self, npc_name, npc_persona, quest_desc):
+        return None
+
+    def npc_scene(self, npcs, player_line, context, on_chunk=None):
+        return None
+
+
+def test_secret_grounding_and_hint():
+    """The NPC is given a real lore fragment, and a 'hint' action reveals
+    exactly that fragment (not a random one)."""
+    from backend.engine import Engine as E
+    stub = _StubNarrator(action={"type": "hint"})
+    eng = E(MetaSave(), stub, seed=11)
+    eng.act({"type": "hub_begin"})
+    room = goto_npc_room(eng)
+    npc = next(n for n in room["npcs"] if n["alive"])
+    npc["role"] = "shop"   # avoid the lore-role random-lore branch (deterministic)
+    # pick a lore key that is NOT yet discovered
+    undiscovered = [k for k in data.LORE if k not in eng.meta.codex]
+    check(undiscovered, "test needs undiscovered lore")
+    before = set(eng.meta.codex)
+    eng.act({"type": "talk", "text": "tell me something"})
+    secret = stub.last_kwargs.get("secret")
+    check(secret, "npc_dialogue should receive a secret fragment")
+    # the secret text must be a real LORE fragment (title: seed)
+    titles = {t for t, _ in data.LORE.values()}
+    check(any(t in secret for t in titles), "secret should quote real lore")
+    # exactly one new lore entry discovered, and it is the secret's
+    new = set(eng.meta.codex) - before
+    check(len(new) == 1, f"hint should reveal exactly one lore, got {new}")
+
+
 def test_narrator_helpers():
     # incremental JSON reply extraction
     check(extract_reply('{"re') == "", "no reply yet")

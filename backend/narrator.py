@@ -30,6 +30,24 @@ MAX_TOKENS_MED = 320      # NPC dialogue, examinations, lore
 MAX_TOKENS_LONG = 520     # boss monologues, death scenes
 TEMPERATURE = float(os.environ.get("DAILEY_AI_TEMP", "0.8"))
 
+# Dialogue runs cooler than ambient prose: it must be specific, not flowery.
+DIALOGUE_TEMP = 0.7
+DIALOGUE_MAX = 200        # hard cap so replies stay 1-3 sentences
+
+# Shared anti-purple-prose rules appended to narrator prompts. The failure
+# mode we fight: with no concrete facts to reference, the model fills space
+# with gothic filler ("the shadows whisper of forsaken halls..."). Grounding
+# the prompt in real game facts (lore, monsters, items) plus these rules and
+# a good/bad example keeps replies specific and playable.
+STYLE_RULES = (
+    " Style rules (hard): be concrete — name at least one specific thing "
+    "that exists in this game (a monster, an item, a place, a piece of lore, "
+    "or actionable advice). Never write empty atmosphere. Avoid these "
+    "cliches: 'forsaken', 'eerie', 'shadows whisper', 'charged with', "
+    "'the weight of', 'unspoken', 'consume you', 'ancient evil', "
+    "'malevolent', 'sense of dread'. Respect the sentence limit exactly."
+)
+
 _JSON_ESCAPES = {"n": "\n", "t": "\t", "r": "\r", '"': '"', "\\": "\\", "/": "/"}
 
 
@@ -199,14 +217,17 @@ class Narrator:
         return text or None
 
     # -- high-level prompts ------------------------------------------------
-    def room_scene(self, room_desc, depth):
-        """Paint an atmospheric scene for a room. 1-3 sentences."""
+    def room_scene(self, room_desc, depth, details=None):
+        """Paint the room the player steps into. 1-3 sentences, grounded in
+        what is concretely present (details) so it isn't empty atmosphere."""
         system = ("You are the narrator of a dark-fantasy dungeon crawler. "
-                  "Describe the scene in vivid, evocative prose. 1-3 sentences. "
-                  "No lists. Do not mention the player by name. Do not end with "
-                  "a question. Present tense.")
-        user = (f"Depth {depth}. Room: {room_desc}. "
-                f"Write the scene the player sees as they step in.")
+                  "Describe what the player sees on entering a room. 1-3 "
+                  "sentences, present tense, no lists. Do not mention the "
+                  "player by name. Do not end with a question." + STYLE_RULES)
+        user = f"Depth {depth}. Room: {room_desc}."
+        if details:
+            user += f" What is concretely here: {details}. Describe only these things."
+        user += " Write the scene the player sees as they step in."
         return self._chat(system, user, MAX_TOKENS_SHORT, TEMPERATURE, think=False)
 
     def item_flavor(self, item_name, rarity, item_type, stats):
@@ -244,8 +265,13 @@ class Narrator:
         return self._chat(system, user, MAX_TOKENS_MED, 0.9, think=False)
 
     def npc_dialogue(self, npc_name, npc_persona, player_says, context,
-                     history=None, rapport=0, facts=None, on_chunk=None):
+                     history=None, rapport=0, facts=None, secret=None,
+                     on_chunk=None):
         """In-character NPC reply with memory, rapport and structured intents.
+
+        `secret` is one real, undiscovered lore fragment the NPC may ground a
+        clue in (so hints reference something that actually exists instead of
+        inventing vague atmosphere).
 
         The model answers with a raw JSON object:
             {"reply": "...", "action": null | {"type": "hint"|"discount"|"quest"}}
@@ -253,18 +279,28 @@ class Narrator:
         the reply. When on_chunk is given, the reply text is streamed
         incrementally (the JSON wrapper is never shown).
         """
-        system = (f"You are {npc_name} in a dark-fantasy dungeon. "
-                  f"Persona: {npc_persona}. Stay in character; reply in 1-3 "
-                  f"sentences. You may offer clues, sell things, or teach, but "
-                  f"you never control game state. {rapport_attitude(rapport)} "
+        system = (f"You are {npc_name}, an NPC in a dark-fantasy dungeon "
+                  f"roguelite. {npc_persona} "
+                  f"Speak in your own voice. "
+                  f"{rapport_attitude(rapport)} You may offer clues, sell "
+                  "things, or teach, but you never control game state."
+                  + STYLE_RULES + " "
+                  'Example — good: "The rats came first. Then the things that '
+                  'feed the rats. Count your torches before you go deeper." '
+                  'Example — bad, never write this: "Ah, traveler, the shadows '
+                  'whisper of forsaken halls and the weight of unspoken '
+                  'choices..." '
                   "Respond with ONLY a raw JSON object — no markdown fences, "
                   'no commentary: {"reply": "<your in-character reply>", '
-                  '"action": null} — or set "action" to exactly one of: '
-                  '{"type":"hint"} to let slip a lore secret, '
-                  '{"type":"discount"} to offer the player a discount, '
-                  '{"type":"quest"} to ask the player for a favor. '
-                  "Only use an action when it genuinely fits the moment.")
+                  '"action": null}. Set "action" to exactly one of '
+                  '{"type":"hint"} (let slip a lore secret), '
+                  '{"type":"discount"}, or {"type":"quest"} only when it '
+                  "genuinely fits the moment.")
         parts = [f"Context: {context}"]
+        if secret:
+            parts.append("Something true you know and may mention (paraphrase "
+                         "in your voice, keep the concrete facts, do not "
+                         "invent beyond it): " + secret)
         if facts:
             parts.append("What you know about this player: " + "; ".join(facts))
         if history:
@@ -278,7 +314,7 @@ class Narrator:
         user = "\n".join(parts)
 
         if on_chunk is None:
-            full = self._chat(system, user, MAX_TOKENS_MED, 0.9, think=False)
+            full = self._chat(system, user, DIALOGUE_MAX, DIALOGUE_TEMP, think=False)
             if full is None:
                 return None, None
             return parse_dialogue_json(full)
@@ -295,8 +331,8 @@ class Narrator:
                 on_chunk(text[emitted:])
                 emitted = len(text)
 
-        full = self._chat(system, user, MAX_TOKENS_MED, 0.9, think=False,
-                          on_chunk=feed)
+        full = self._chat(system, user, DIALOGUE_MAX, DIALOGUE_TEMP,
+                          think=False, on_chunk=feed)
         if full is None:
             return None, None
         reply, action = parse_dialogue_json(full)
@@ -313,7 +349,8 @@ class Narrator:
                   "a short scene (2-4 sentences) in which the NPCs react to "
                   "the player and perhaps to each other, each in their own "
                   "voice. Prefix every line with the speaker's name followed "
-                  "by a colon. No lists. Do not change game state.")
+                  "by a colon. No lists. Do not change game state."
+                  + STYLE_RULES)
         user = f"NPCs: {roster}\nContext: {context}\nThe player says: {player_line}"
         return self._chat(system, user, MAX_TOKENS_MED, 0.9, think=False,
                           on_chunk=on_chunk)
@@ -321,19 +358,21 @@ class Narrator:
     def quest_flavor(self, npc_name, npc_persona, quest_desc):
         """In-character ask for a quest favor. 1-2 sentences."""
         system = ("You are an NPC in a dark-fantasy dungeon. In 1-2 sentences, "
-                  "in character, ask the player for this favor. No lists.")
+                  "in character, ask the player for this favor. No lists."
+                  + STYLE_RULES)
         user = (f"You are {npc_name}. Persona: {npc_persona}. "
                 f"The favor you ask: {quest_desc}. Ask for it.")
-        return self._chat(system, user, MAX_TOKENS_SHORT, 0.9, think=False)
+        return self._chat(system, user, MAX_TOKENS_SHORT, DIALOGUE_TEMP, think=False)
 
     def examine(self, target_desc, room_desc, on_chunk=None):
         """Narrate the player closely examining an object/thing."""
         system = ("You are the narrator of a dark-fantasy dungeon crawler. "
                   "The player is examining something up close. Describe it in "
-                  "2-3 vivid sentences, including one small detail that hints "
-                  "at lore or a possible use. Present tense, no lists.")
+                  "2-3 sentences, including one concrete detail that hints at "
+                  "a specific use, maker, or piece of lore. Present tense, no "
+                  "lists." + STYLE_RULES)
         user = f"Room: {room_desc}\nExamining: {target_desc}"
-        return self._chat(system, user, MAX_TOKENS_MED, 0.85, think=False,
+        return self._chat(system, user, MAX_TOKENS_MED, 0.8, think=False,
                           on_chunk=on_chunk)
 
     def ambient(self, player_action, room_desc, on_chunk=None):
@@ -341,10 +380,11 @@ class Narrator:
         system = ("You are the narrator of a dark-fantasy dungeon crawler. The "
                   "player did something not covered by the game's commands. "
                   "Narrate the result or reaction in 1-2 sentences. Present "
-                  "tense, no lists. Do not invent loot or game effects.")
+                  "tense, no lists. Do not invent loot or game effects."
+                  + STYLE_RULES)
         user = f"Room: {room_desc}\nThe player tries: {player_action}"
-        return self._chat(system, user, MAX_TOKENS_SHORT, 0.9, think=False,
-                          on_chunk=on_chunk)
+        return self._chat(system, user, MAX_TOKENS_SHORT, DIALOGUE_TEMP,
+                          think=False, on_chunk=on_chunk)
 
     def lore_entry(self, topic, seed_text):
         """Expand a fragment into a codex/lore entry."""
