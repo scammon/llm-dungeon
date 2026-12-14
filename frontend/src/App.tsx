@@ -6,6 +6,7 @@ import {
   deleteSave as apiDelete,
   getState,
   doAction as apiAction,
+  streamAction,
   getActiveSave,
   setActiveSave,
 } from "./api";
@@ -25,6 +26,7 @@ export default function App() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
+  const [streamText, setStreamText] = useState<string | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
 
   // On mobile the content column scrolls; jump back to the top whenever the
@@ -120,15 +122,42 @@ export default function App() {
       if (!activeId || busy) return;
       setBusy(true);
       setError(null);
+      // Dialogue-heavy actions stream the narrator's reply token by token.
+      const streamable = !!snap?.llm && ["talk", "freeform", "examine"].includes(a.type);
+      if (streamable) setStreamText("");
       try {
-        setSnap(await apiAction(activeId, a));
+        if (streamable) {
+          setSnap(await streamAction(activeId, a, (t) =>
+            setStreamText((prev) => (prev ?? "") + t)
+          ));
+        } else {
+          setSnap(await apiAction(activeId, a));
+        }
       } catch (e) {
-        setError(String(e));
+        const preEngine = !!(e as { preEngine?: boolean }).preEngine;
+        if (preEngine) {
+          // Request never reached the engine (old backend / gateway): safe
+          // to retry through the plain endpoint.
+          try {
+            setSnap(await apiAction(activeId, a));
+          } catch (e2) {
+            setError(String(e2));
+          }
+        } else {
+          // Stream broke mid-action: the action may already be applied and
+          // persisted, so resync from the server instead of replaying it.
+          try {
+            setSnap(await getState(activeId));
+          } catch {
+            setError(String(e));
+          }
+        }
       } finally {
+        setStreamText(null);
         setBusy(false);
       }
     },
-    [activeId, busy]
+    [activeId, busy, snap?.llm]
   );
 
   if (loading) {
@@ -212,7 +241,7 @@ export default function App() {
           {(snap.screen === "dead" || snap.screen === "victory") && (
             <End snap={snap} onAction={doAction} />
           )}
-          <Feed items={snap.feed} />
+          <Feed items={snap.feed} streaming={streamText} />
         </div>
         {snap.player && (
           <PlayerPanel player={snap.player} canSell={canSell} onAction={doAction} />

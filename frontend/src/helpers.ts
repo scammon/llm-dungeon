@@ -77,11 +77,21 @@ const NPC_SPRITES: Record<string, string> = {
   sage: "sage",
   blacksmith: "blacksmith",
   lore: "wandering_soul",
+  healer: "hermit",
   hermit: "hermit",
 };
 
 export function npcSprite(role: string): string {
   return NPC_SPRITES[role] || "merchant";
+}
+
+// Rapport (-5..+5) -> display label shown next to an NPC's name.
+export function rapportLabel(r: number): string {
+  if (r <= -3) return "hostile";
+  if (r <= -1) return "wary";
+  if (r >= 3) return "trusting";
+  if (r >= 1) return "friendly";
+  return "neutral";
 }
 
 export function statLine(stats: Record<string, number> | undefined): string {

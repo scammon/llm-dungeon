@@ -314,7 +314,9 @@ def make_npc(rng, template_id, depth):
     base = data.NPCS[template_id]
     npc = dict(id=next_id("np"), template_id=template_id, name=base["name"],
                persona=base["persona"], role=base["role"], alive=True,
-               stock=[], taught_spell=None, greeted=False)
+               stock=[], taught_spell=None, greeted=False,
+               rapport=0, history=[], memories=[], quest=None,
+               discount_pct=0, free_heal_used=False)
     if base["role"] == "shop":
         n = rng.randint(3, 5)
         for _ in range(n):

@@ -5,7 +5,12 @@ const RECENT = 10;
 
 // The rolling event log. Shows only the most recent lines by default; a
 // toggle expands the full history. New entries auto-scroll to the bottom.
-export function Feed({ items }: { items: FeedItem[] }) {
+// `streaming` renders a provisional line with the narrator's reply as it is
+// generated (replaced by the real feed entry when the action completes).
+export function Feed({ items, streaming }: {
+  items: FeedItem[];
+  streaming?: string | null;
+}) {
   const [expanded, setExpanded] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
   const visible = expanded ? items : items.slice(-RECENT);
@@ -13,7 +18,7 @@ export function Feed({ items }: { items: FeedItem[] }) {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: "end" });
-  }, [items.length, expanded]);
+  }, [items.length, expanded, streaming]);
 
   return (
     <div className="feed">
@@ -27,12 +32,20 @@ export function Feed({ items }: { items: FeedItem[] }) {
           </button>
         )}
       </div>
-      {items.length === 0 && <div className="feed-empty">The dark waits.</div>}
+      {items.length === 0 && !streaming && (
+        <div className="feed-empty">The dark waits.</div>
+      )}
       {visible.map((it, i) => (
         <div key={i} className={`feed-line feed-${it.kind}`}>
           {it.text}
         </div>
       ))}
+      {streaming != null && (
+        <div className="feed-line feed-npc feed-streaming">
+          {streaming}
+          <span className="stream-cursor">▌</span>
+        </div>
+      )}
       <div ref={endRef} />
     </div>
   );

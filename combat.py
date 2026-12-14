@@ -21,6 +21,7 @@ class Combat:
         self.result = None          # 'win' | 'lose' | 'fled'
         self.defending = False
         self.log = []
+        self.slain = []             # names of monsters killed this combat
 
     # ---- run persistence --------------------------------------------------
     def to_state(self):
@@ -44,6 +45,7 @@ class Combat:
         c.result = state["result"]
         c.defending = state["defending"]
         c.log = state["log"]
+        c.slain = []
         return c
 
     # ---- helpers --------------------------------------------------------
@@ -194,6 +196,7 @@ class Combat:
 
     def _on_kill(self, mon):
         self._add(f"The {mon['name']} is destroyed.")
+        self.slain.append(mon["name"])
         self.player.gold += mon["gold"]
         self.game.meta.essence += mon["essence"]
         self.game.meta.essence_run += mon["essence"]

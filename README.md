@@ -46,6 +46,35 @@ Postgres (saves)  +  Dailey AI (narration)
   reach depth 10 to win.
 - **Meta** — essence and knowledge persist across runs.
 
+## NPC interactivity
+
+NPCs are more than vending machines. The engine keeps per-NPC state (persisted
+with the run) and the LLM narrator drives the conversation:
+
+- **Conversation memory** — NPCs remember the last few exchanges and reference
+  them ("you asked about the rats last time…").
+- **Rapport (-5..+5)** — kind words raise it, threats lower it; buying, selling
+  and kept favors shift it too. It colors the NPC's tone and gates things:
+  the Sage won't teach a stranger, a trusting Hermit heals you free once, and
+  high rapport earns discounts and favors.
+- **Structured intents** — the narrator can answer with a JSON action
+  (`hint`, `discount`, `quest`) alongside its reply; the engine validates and
+  applies it, so dialogue can have consequences without the LLM touching game
+  state.
+- **Quests / favors** — NPCs ask for something (uncover a lore fragment, hand
+  over an item with `give <n>`, slay a monster). Completing one pays gold and
+  raises rapport.
+- **Run memory** — NPCs know your depth, gold, gear, wounds and past deaths,
+  plus what you've done with them.
+- **Multi-NPC scenes** — in a room with several NPCs, talking to the room makes
+  them react to you *and each other*.
+- **Streaming replies** — dialogue-heavy actions (`talk`, `freeform`,
+  `examine`) stream token-by-token over SSE (`/action/stream`) so replies
+  appear as they're generated.
+
+New commands: `talk to <name>: <text>` (target an NPC), `give <n>` (hand an
+item over). Clicking an NPC in the dungeon view also targets them.
+
 ## Local development
 
 Prereqs: Python 3.11+, Node 20+.
@@ -74,10 +103,11 @@ saves do not persist across restarts). To use Postgres, set `DATABASE_URL` (see
 npm --prefix frontend run dev         # http://localhost:5173
 ```
 
-**Headless engine test** (no server, no DB):
+**Headless engine tests** (no server, no DB):
 
 ```bash
-python3 -m backend.smoke_test
+PYTHONPATH=. python3 backend/smoke_test.py   # full run state machine
+PYTHONPATH=. python3 backend/npc_test.py     # NPC interactivity features
 ```
 
 ## Environment variables

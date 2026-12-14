@@ -53,6 +53,26 @@ def stat_str(stats):
     return ", ".join(parts) if parts else ""
 
 
+def _shop_price(item, npc):
+    """Stock price after the NPC's rapport discount (if any)."""
+    pct = (npc or {}).get("discount_pct", 0) or 0
+    return max(1, int(item["value"] * (1 - pct / 100)))
+
+
+def _rapport_delta(text):
+    """Scan a player line for kind/hostile words -> rapport change (-2..+2)."""
+    t = (text or "").lower()
+    if not t.strip():
+        return 0
+    kind = sum(1 for w in data.KIND_WORDS if w in t)
+    hostile = sum(1 for w in data.HOSTILE_WORDS if w in t)
+    if kind > hostile:
+        return min(2, kind)
+    if hostile > kind:
+        return -min(2, hostile)
+    return 0
+
+
 class Engine:
     def __init__(self, meta, narrator, seed=None):
         self.meta = meta
@@ -68,6 +88,7 @@ class Engine:
         self.prev_room = None
         self.player = None
         self.combat = None
+        self._on_text = None          # streaming callback for act()
 
     # ===================================================================
     # STATE / DISPATCH
@@ -88,20 +109,34 @@ class Engine:
         if text:
             self.feed.append({"kind": kind, "text": text})
 
-    def act(self, action):
-        """Apply one player action. Returns the new snapshot."""
-        t = (action or {}).get("type")
-        if self.ended:
-            # run is over; any action returns to the camp
-            self._clear_run()
+    def act(self, action, on_text=None):
+        """Apply one player action. Returns the new snapshot.
+
+        on_chunk-style callback: when given, streamed narrator text (NPC
+        dialogue) is forwarded to it as it is generated. Used by the SSE
+        endpoint; the plain REST path passes nothing.
+        """
+        self._on_text = on_text
+        try:
+            t = (action or {}).get("type")
+            if self.ended:
+                # run is over; any action returns to the camp
+                self._clear_run()
+                return self.snapshot()
+            if not self.in_run:
+                self._hub_act(t, action or {})
+            elif self.combat:
+                self._combat_act(t, action or {})
+            else:
+                self._explore_act(t, action or {})
             return self.snapshot()
-        if not self.in_run:
-            self._hub_act(t, action or {})
-        elif self.combat:
-            self._combat_act(t, action or {})
-        else:
-            self._explore_act(t, action or {})
-        return self.snapshot()
+        finally:
+            self._on_text = None
+
+    def _emit(self, text):
+        """Forward a piece of generated narration to the streaming callback."""
+        if text and getattr(self, "_on_text", None):
+            self._on_text(text)
 
     # ===================================================================
     # SNAPSHOT (what the UI renders)
@@ -170,7 +205,7 @@ class Engine:
         alive_npcs = [n for n in room["npcs"] if n["alive"]]
         shop = next((n for n in alive_npcs if n["role"] == "shop"), None)
         stock = [{"n": i, "name": s["name"], "rarity": s["rarity"],
-                  "value": s["value"], "slot": s["slot"]}
+                  "value": _shop_price(s, shop), "slot": s["slot"]}
                  for i, s in enumerate(shop["stock"], 1)] if shop else []
         return {
             "depth": self.depth,
@@ -178,7 +213,7 @@ class Engine:
             "label": TYPE_LABEL[room["type"]],
             "scene": self._scene_text(room),
             "monsters": [{"name": m["name"], "is_boss": m["is_boss"]} for m in mons],
-            "npcs": [{"name": n["name"], "role": n["role"]} for n in alive_npcs],
+            "npcs": [self._npc_snapshot(n) for n in alive_npcs],
             "stock": stock,
             "item_count": len(room["items"]),
             "tome_count": len(room["tomes"]),
@@ -186,6 +221,16 @@ class Engine:
             "doors": doors,
             "is_exit": room["id"] == self.floor["exit_room"],
             "has_stairs": room["id"] == self.floor["exit_room"] and self.depth < config.MAX_FLOORS,
+        }
+
+    def _npc_snapshot(self, npc):
+        q = npc.get("quest")
+        return {
+            "name": npc["name"],
+            "role": npc["role"],
+            "rapport": npc.get("rapport", 0),
+            "discount": npc.get("discount_pct", 0),
+            "quest": ({"desc": q["desc"], "status": q["status"]} if q else None),
         }
 
     def _floor_map(self):
@@ -390,7 +435,9 @@ class Engine:
         elif t == "examine":
             self._examine(action.get("text", ""))
         elif t == "talk":
-            self._talk(action.get("text", ""))
+            self._talk(action.get("text", ""), action.get("npc"))
+        elif t == "give":
+            self._give(action.get("n"))
         elif t == "buy":
             self._buy(action.get("n"))
         elif t == "sell":
@@ -470,6 +517,7 @@ class Engine:
         text = self.narrator.lore_entry(title, seed) if self.narrator.ready() else seed
         self.meta.codex[key] = text
         self._feed("narration", f"Lore discovered — {title}: {text}")
+        self._check_lore_quests(key)
 
     def _move(self, n):
         try:
@@ -576,30 +624,233 @@ class Engine:
         target = self._extract_target(line, room)
         room_desc = self._scene_text(room)
         if self.narrator.ready():
-            text = self.narrator.examine(target, room_desc) or f"You look closely at {target}."
+            text = self.narrator.examine(target, room_desc, on_chunk=self._emit) \
+                or f"You look closely at {target}."
         else:
             text = f"You examine {target}. It is old, and it has seen things."
         self._feed("narration", text)
 
-    def _talk(self, text):
-        npc = self._room_npc()
+    def _room_npcs(self):
+        room = self.floor["rooms"][self.current]
+        return [n for n in room["npcs"] if n["alive"]]
+
+    def _pick_npc(self, target_name, text):
+        """Resolve who the player talks to: explicit target, a name mentioned
+        in the line, or the first NPC in the room. Returns (npc, all_npcs)."""
+        npcs = self._room_npcs()
+        if not npcs:
+            return None, []
+        if target_name:
+            tn = target_name.lower()
+            for n in npcs:
+                if tn in n["name"].lower() or n["name"].lower() in tn:
+                    return n, npcs
+        hay = (text or "").lower()
+        for n in npcs:
+            words = [w for w in n["name"].lower().split() if len(w) > 3]
+            if any(w in hay for w in words):
+                return n, npcs
+        return npcs[0], npcs
+
+    def _talk(self, text, target_name=None):
+        npc, npcs = self._pick_npc(target_name, text)
         room = self.floor["rooms"][self.current]
         if not npc:
             self._freeform(text or "you call out into the dark")
             return
         room_desc = f"{TYPE_LABEL[room['type']]}, depth {self.depth}"
+        line = text or "You approach."
+
+        # Multi-NPC room with no explicit target: the whole room reacts.
+        if len(npcs) > 1 and not target_name:
+            self._npc_scene(npcs, line, room_desc)
+            return
+
+        delta = _rapport_delta(line)
+        if delta:
+            self._adjust_rapport(npc, delta)
+        npc.setdefault("history", []).append({"who": "player", "text": line})
+
         if self.narrator.ready():
-            reply = self.narrator.npc_reply(npc["name"], npc["persona"], text or "You approach.", room_desc) \
-                or f"{npc['name']} regards you silently."
+            reply, action = self.narrator.npc_dialogue(
+                npc["name"], npc["persona"], line, room_desc,
+                history=npc.get("history"), rapport=npc.get("rapport", 0),
+                facts=self._npc_facts(npc), on_chunk=self._emit)
+            reply = reply or f"{npc['name']} regards you silently."
         else:
             reply = f"{npc['name']} regards you. (narrator offline — dialogue is limited.)"
+            action = None
+        npc.setdefault("history", []).append({"who": "npc", "text": reply})
         self._feed("npc", f"{npc['name']}: {reply}")
+
+        self._apply_npc_action(npc, action)
         if npc["role"] == "lore" and self.rng.random() < 0.6:
-            undiscovered = [k for k in data.LORE if k not in self.meta.codex]
-            if undiscovered:
-                self._discover_lore(self.rng.choice(undiscovered))
+            self._soul_lore(npc)
         if npc["role"] == "shop" and not npc.get("greeted"):
             npc["greeted"] = True
+        # Enough trust opens the door to favors.
+        if (npc.get("rapport", 0) >= 2 and not npc.get("quest")
+                and self.rng.random() < 0.35):
+            self._offer_quest(npc)
+
+    def _npc_scene(self, npcs, line, room_desc):
+        """Several NPCs in one room: they react to the player (and each other)."""
+        for n in npcs:
+            n.setdefault("history", []).append({"who": "player", "text": line})
+        scene = None
+        if self.narrator.ready():
+            scene = self.narrator.npc_scene(npcs, line, room_desc, on_chunk=self._emit)
+        if scene:
+            self._feed("npc", scene)
+        else:
+            names = " and ".join(n["name"] for n in npcs)
+            self._feed("npc", f"{names} regard you in silence. (narrator offline)")
+
+    def _adjust_rapport(self, npc, delta):
+        npc["rapport"] = max(-5, min(5, npc.get("rapport", 0) + delta))
+
+    def _remember(self, npc, text):
+        """A notable event the NPC will recall in future conversations."""
+        mem = npc.setdefault("memories", [])
+        mem.append(text)
+        del mem[:-6]
+
+    def _npc_facts(self, npc):
+        """What this NPC knows about the player right now (run state + memory)."""
+        p = self.player
+        facts = [
+            f"they are at depth {self.depth} of {config.MAX_FLOORS}",
+            f"they carry {p.gold} gold",
+            f"{len(self.meta.codex)} lore entries are known in the world above",
+        ]
+        if p.hp < p.max_hp * 0.5:
+            facts.append("they are badly wounded")
+        gear = [p.equipment[s]["name"] for s in SLOTS if p.equipment[s]]
+        if gear:
+            facts.append("they carry: " + ", ".join(gear))
+        if self.meta.deaths:
+            facts.append(f"they have died {self.meta.deaths} time(s) in the Deep")
+        facts.extend(npc.get("memories", [])[-4:])
+        q = npc.get("quest")
+        if q and q["status"] == "active":
+            facts.append(f"you asked them for: {q['desc']}")
+        return facts
+
+    def _apply_npc_action(self, npc, action):
+        """Validate and apply a structured intent from the LLM. The engine is
+        the only authority on game state; unknown actions are ignored."""
+        if not action:
+            return
+        t = action.get("type")
+        if t == "hint":
+            self._soul_lore(npc)
+        elif t == "discount":
+            pct = 10 + self.rng.choice([0, 5, 10, 15])
+            npc["discount_pct"] = max(npc.get("discount_pct", 0), pct)
+            self._feed("system", f"{npc['name']} offers you a discount "
+                                 f"({npc['discount_pct']}% off their wares).")
+        elif t == "quest":
+            if not npc.get("quest"):
+                self._offer_quest(npc)
+
+    def _soul_lore(self, npc):
+        """Share one piece of undiscovered lore (wandering souls, hints)."""
+        undiscovered = [k for k in data.LORE if k not in self.meta.codex]
+        if undiscovered:
+            self._discover_lore(self.rng.choice(undiscovered))
+
+    # ---- quests / favors -------------------------------------------------
+    def _offer_quest(self, npc):
+        kind = data.NPC_QUEST_KINDS.get(npc["role"], "item")
+        quest = self._make_quest(kind)
+        if not quest:
+            return
+        npc["quest"] = quest
+        self._remember(npc, f"you asked them for: {quest['desc']}")
+        if self.narrator.ready():
+            ask = self.narrator.quest_flavor(npc["name"], npc["persona"], quest["desc"])
+            if ask:
+                self._feed("npc", f"{npc['name']}: {ask}")
+        how = {"item": "Hand it over with 'give <pack number>'.",
+               "lore": "Uncover it below and the secret is yours.",
+               "slay": "Slay it and the debt is paid."}[quest["kind"]]
+        self._feed("system", f"{npc['name']} asks a favor: {quest['desc']} "
+                             f"(reward: {quest['reward_gold']}g). {how}")
+
+    def _make_quest(self, kind):
+        reward = data.QUEST_REWARD_BASE + 5 * self.depth
+        if kind == "lore":
+            pool = [k for k in data.LORE if k not in self.meta.codex]
+            if not pool:
+                return None
+            key = self.rng.choice(pool)
+            title, _ = data.LORE[key]
+            return {"kind": "lore", "target": key, "status": "active",
+                    "desc": f"uncover the lore of {title}",
+                    "reward_gold": reward}
+        if kind == "slay":
+            tier = gen.depth_tier(self.depth)
+            pool = [m for m in data.MONSTERS.values()
+                    if m["tier"] == tier and not m.get("boss")]
+            if not pool:
+                return None
+            m = self.rng.choice(pool)
+            return {"kind": "slay", "target": m["name"], "status": "active",
+                    "desc": f"slay a {m['name']}",
+                    "reward_gold": reward}
+        slot = self.rng.choice(["weapon", "armor", "trinket", "helm", "boots"])
+        return {"kind": "item", "target": slot, "status": "active",
+                "desc": f"bring them a {slot}",
+                "reward_gold": reward}
+
+    def _complete_quest(self, npc, quest):
+        quest["status"] = "done"
+        self.player.gold += quest["reward_gold"]
+        self._adjust_rapport(npc, 2)
+        self._remember(npc, "they kept the favor you asked")
+        self._feed("loot", f"{npc['name']} is pleased. +{quest['reward_gold']}g. "
+                           f"Perhaps they'll have more work for you later.")
+
+    def _check_lore_quests(self, key):
+        for room in self.floor["rooms"].values():
+            for n in room["npcs"]:
+                q = n.get("quest")
+                if (q and q["status"] == "active"
+                        and q["kind"] == "lore" and q["target"] == key):
+                    self._complete_quest(n, q)
+
+    def _check_slay_quests(self, monster_name):
+        for room in self.floor["rooms"].values():
+            for n in room["npcs"]:
+                q = n.get("quest")
+                if (q and q["status"] == "active"
+                        and q["kind"] == "slay" and q["target"] == monster_name):
+                    self._complete_quest(n, q)
+
+    def _give(self, n):
+        """Hand an item from the pack to the NPC in the room."""
+        npc = self._room_npc()
+        if not npc:
+            self._feed("system", "No one here to give anything to.")
+            return
+        try:
+            n = int(n)
+        except (TypeError, ValueError):
+            self._feed("system", "Give what? (pack number)")
+            return
+        inv = self.player.inventory
+        if not (1 <= n <= len(inv)):
+            self._feed("system", "No such item.")
+            return
+        it = inv[n - 1]
+        inv.remove(it)
+        self._feed("system", f"You hand {it['name']} to {npc['name']}.")
+        q = npc.get("quest")
+        if (q and q["status"] == "active"
+                and q["kind"] == "item" and q["target"] == it["slot"]):
+            self._complete_quest(npc, q)
+        else:
+            self._remember(npc, f"you gave them {it['name']} for nothing")
 
     def _buy(self, n):
         npc = self._room_npc()
@@ -614,11 +865,13 @@ class Engine:
         if n is not None:
             if 1 <= n <= len(npc["stock"]):
                 it = npc["stock"][n - 1]
-                price = it["value"]
+                price = _shop_price(it, npc)
                 if self.player.gold >= price:
                     self.player.gold -= price
                     npc["stock"].remove(it)
                     self.player.take(it)
+                    self._adjust_rapport(npc, 1)
+                    self._remember(npc, f"they bought {it['name']} from you")
                     self._feed("loot", f"Bought {it['name']} for {price}g.")
                 else:
                     self._feed("system", f"Not enough gold (need {price}, have {self.player.gold}).")
@@ -632,7 +885,9 @@ class Engine:
             if self.narrator.ready() else f"{npc['name']} spreads out the wares."
         self._feed("npc", blurb)
         for i, s in enumerate(npc["stock"], 1):
-            self._feed("system", f"  {i}) {s['name']} ({s['rarity']}) — {s['value']}g")
+            price = _shop_price(s, npc)
+            note = f" ({npc['discount_pct']}% off)" if price < s["value"] else ""
+            self._feed("system", f"  {i}) {s['name']} ({s['rarity']}) — {price}g{note}")
         self._feed("system", f"Your gold: {self.player.gold}")
 
     def _sell(self, n):
@@ -651,6 +906,7 @@ class Engine:
             price = max(1, it["value"] // 2) if it["slot"] in SLOTS else max(1, it.get("power", 4) // 2)
             self.player.gold += price
             inv.remove(it)
+            self._remember(npc, f"they sold you {it['name']}")
             self._feed("loot", f"Sold {it['name']} for {price}g.")
         else:
             self._feed("system", "No such item.")
@@ -659,6 +915,11 @@ class Engine:
         npc = self._room_npc()
         if not npc or npc["role"] != "sage":
             self._feed("system", "No one here is teaching spells.")
+            return
+        if npc.get("rapport", 0) < 1:
+            self._feed("system",
+                       "The Sage sizes you up and says nothing. Speak kindly, "
+                       "or earn their trust, before asking to be taught.")
             return
         if npc.get("taught_spell"):
             self._feed("system", "The Sage has nothing more to teach you this descent.")
@@ -682,17 +943,22 @@ class Engine:
 
     def _heal(self):
         npc = self._room_npc()
-        if not npc or npc["role"] not in ("hermit", "blacksmith"):
+        if not npc or npc["role"] not in ("healer", "blacksmith"):
             self._feed("system", "No one here will mend you.")
             return
         cost = 15
-        if self.player.gold < cost:
+        if npc.get("rapport", 0) >= 3 and not npc.get("free_heal_used"):
+            npc["free_heal_used"] = True
+            cost = 0
+        if cost and self.player.gold < cost:
             self._feed("system", f"They want {cost}g (you have {self.player.gold}).")
             return
         self.player.gold -= cost
         self.player.hp = self.player.max_hp
         self.player.mana = self.player.max_mana
-        self._feed("system", f"{npc['name']} mends you. Fully restored. (-{cost}g)")
+        self._remember(npc, "they mended you")
+        tail = f" (-{cost}g)" if cost else " (your trust earned it — free.)"
+        self._feed("system", f"{npc['name']} mends you. Fully restored.{tail}")
 
     def _rest(self):
         room = self.floor["rooms"][self.current]
@@ -754,7 +1020,8 @@ class Engine:
             self._examine(line)
             return
         if self.narrator.ready():
-            text = self.narrator.ambient(line, room_desc) or f"You {line}. The dark is unimpressed."
+            text = self.narrator.ambient(line, room_desc, on_chunk=self._emit) \
+                or f"You {line}. The dark is unimpressed."
         else:
             text = f"You {line}. Nothing happens."
         self._feed("narration", text)
@@ -807,10 +1074,13 @@ class Engine:
         room = self.floor["rooms"][self.current]
         if c.result == "win":
             room["cleared"] = True
+            slain = list(c.slain)
             for m in room["monsters"]:
                 m["alive"] = False
             self.combat = None
             self._loot_room(room)
+            for name in slain:
+                self._check_slay_quests(name)
             if self.depth == config.MAX_FLOORS and room["id"] == self.floor["boss_room"]:
                 self._on_victory()
         elif c.result == "lose":

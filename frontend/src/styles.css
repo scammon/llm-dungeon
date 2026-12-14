@@ -346,6 +346,19 @@ body {
 .feed-npc {
   color: #9fc0e8;
 }
+.feed-streaming {
+  color: #9fc0e8;
+  opacity: 0.9;
+}
+.stream-cursor {
+  display: inline-block;
+  margin-left: 2px;
+  animation: stream-blink 0.9s steps(1) infinite;
+  color: var(--gold);
+}
+@keyframes stream-blink {
+  50% { opacity: 0; }
+}
 .feed-death {
   color: #e07b7b;
   font-size: 17px;
@@ -931,6 +944,24 @@ body {
 }
 .actor-npc .actor-name {
   color: var(--gold);
+}
+.actor-npc {
+  cursor: pointer;
+}
+.actor-targeted .sprite {
+  filter: drop-shadow(0 0 12px rgba(224, 169, 78, 0.65)) drop-shadow(0 8px 8px rgba(0, 0, 0, 0.55));
+}
+.actor-targeted .actor-name {
+  text-decoration: underline;
+}
+.npc-info {
+  margin-top: 4px;
+}
+.quest-line {
+  margin-top: 4px;
+  font-size: 13.5px;
+  color: var(--essence);
+  font-style: italic;
 }
 .actor-monster.boss .sprite {
   filter: drop-shadow(0 0 14px rgba(200, 60, 40, 0.5)) drop-shadow(0 8px 8px rgba(0, 0, 0, 0.55));

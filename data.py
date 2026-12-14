@@ -244,6 +244,28 @@ NPCS = {
 }
 
 # ===========================================================================
+# NPC QUESTS (engine picks a template by role; LLM only flavors the ask)
+# ===========================================================================
+# kind "lore":  bring knowledge of a lore fragment (completes on discovery)
+# kind "item":  hand over an item of a given slot (completes via `give`)
+# kind "slay":  slay a named monster (completes on kill)
+NPC_QUEST_KINDS = {
+    "lore": "lore",        # wandering_soul, sage
+    "shop": "item",        # merchant
+    "blacksmith": "item",
+    "healer": "slay",      # hermit
+}
+QUEST_REWARD_BASE = 20     # gold, + 5 per depth
+
+# Rapport keywords: what the player says shifts how NPCs feel about them.
+KIND_WORDS = ("please", "thank", "thanks", "friend", "kind", "help", "gift",
+              "honor", "bless", "sorry", "mercy", "save", "heal", "protect",
+              "trust", "respect", "good", "brave", "hero")
+HOSTILE_WORDS = ("kill", "die", "steal", "threat", "curse", "shut", "stupid",
+                 "fool", "betray", "lie", "rob", "trash", "hate", "ugly",
+                 "idiot", "weak", "crawl")
+
+# ===========================================================================
 # LORE (codex fragments; LLM expands into entries)
 # ===========================================================================
 LORE = {

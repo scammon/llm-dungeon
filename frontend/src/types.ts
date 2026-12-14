@@ -71,9 +71,17 @@ export interface RoomMonster {
   is_boss: boolean;
 }
 
+export interface NpcQuest {
+  desc: string;
+  status: string;
+}
+
 export interface RoomNpc {
   name: string;
   role: string;
+  rapport: number;
+  discount: number;
+  quest: NpcQuest | null;
 }
 
 export interface Room {
@@ -214,4 +222,5 @@ export interface Action {
   slot?: string;
   text?: string;
   room?: string;
+  npc?: string;
 }
