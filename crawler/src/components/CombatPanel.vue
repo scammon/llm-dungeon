@@ -14,11 +14,19 @@
         :title="target === m.n ? 'Tap again to attack' : 'Tap to target'"
         @click="onMonsterTap(m.n)"
       >
-        <div class="m-name">{{ m.is_boss ? '👑 ' : '' }}{{ m.name }}</div>
-        <div class="bar"><div class="fill" :style="{ width: hpPct(m) }"></div></div>
-        <div class="m-hp">{{ m.hp }}/{{ m.max_hp }}</div>
-        <div v-if="m.status.length" class="m-status">
-          <span v-for="(s, i) in m.status" :key="i" class="chip">{{ s }}</span>
+        <SpriteImg
+          :file="monsterIcon(m.name)"
+          :size="m.is_boss ? 84 : 64"
+          class="m-sprite"
+          :class="{ hit: hitFx[m.n], idle: !hitFx[m.n] }"
+        />
+        <div class="m-info">
+          <div class="m-name">{{ m.is_boss ? '👑 ' : '' }}{{ m.name }}</div>
+          <div class="bar"><div class="fill" :style="{ width: hpPct(m) }"></div></div>
+          <div class="m-hp">{{ m.hp }}/{{ m.max_hp }}</div>
+          <div v-if="m.status.length" class="m-status">
+            <span v-for="(s, i) in m.status" :key="i" class="chip">{{ s }}</span>
+          </div>
         </div>
       </button>
     </div>
@@ -58,8 +66,12 @@
 </template>
 
 <script>
+import SpriteImg from './SpriteImg.vue'
+import { monsterIcon } from '../helpers'
+
 export default {
   name: 'CombatPanel',
+  components: { SpriteImg },
   props: {
     combat: { type: Object, required: true },
     player: { type: Object, required: true },
@@ -67,7 +79,7 @@ export default {
   },
   emits: ['act', 'openPack'],
   data() {
-    return { target: null, spellIdx: 0 }
+    return { target: null, spellIdx: 0, hitFx: {}, prevHp: {} }
   },
   computed: {
     spells() { return this.player.spells || [] },
@@ -82,8 +94,28 @@ export default {
       },
       immediate: true,
     },
+    'combat.monsters': {
+      // Flash the sprite when a monster takes damage.
+      handler(mons) {
+        for (const m of mons) {
+          const prev = this.prevHp[m.n]
+          if (prev !== undefined && m.hp < prev) this.flashHit(m.n)
+          this.prevHp[m.n] = m.hp
+        }
+      },
+      deep: true,
+    },
   },
   methods: {
+    monsterIcon,
+    flashHit(n) {
+      this.hitFx = { ...this.hitFx, [n]: true }
+      setTimeout(() => {
+        const next = { ...this.hitFx }
+        delete next[n]
+        this.hitFx = next
+      }, 420)
+    },
     hpPct(m) { return `${Math.max(0, (m.hp / m.max_hp) * 100)}%` },
     onMonsterTap(n) {
       // First tap targets, second tap on the same monster attacks.
@@ -127,7 +159,10 @@ export default {
 .monsters { display: flex; gap: 10px; flex-wrap: wrap; }
 .monster {
   flex: 1;
-  min-width: 140px;
+  min-width: 170px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
   text-align: left;
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(244, 237, 226, 0.15);
@@ -135,10 +170,25 @@ export default {
   padding: 8px 10px;
   color: #f4ede2;
   cursor: pointer;
-  transition: border-color 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s;
 }
 .monster.target { border-color: #e2531b; box-shadow: 0 0 0 2px rgba(226, 83, 27, 0.25); }
 .monster.boss { border-color: rgba(255, 210, 122, 0.5); }
+.monster.target .m-sprite { filter: drop-shadow(0 0 8px rgba(226, 83, 27, 0.7)); }
+.m-info { flex: 1; min-width: 0; }
+.m-sprite.idle { animation: sprite-bob 2.8s ease-in-out infinite; }
+.m-sprite.hit { animation: sprite-hit 0.4s ease; }
+@keyframes sprite-bob {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-4px); }
+}
+@keyframes sprite-hit {
+  0% { transform: translateX(0); filter: brightness(1); }
+  20% { transform: translateX(-5px); filter: brightness(2.2) saturate(0.4); }
+  40% { transform: translateX(4px); filter: brightness(1.6); }
+  60% { transform: translateX(-2px); }
+  100% { transform: translateX(0); filter: brightness(1); }
+}
 .m-name { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
 .bar { height: 7px; background: rgba(255, 255, 255, 0.08); border-radius: 4px; overflow: hidden; }
 .fill { height: 100%; background: linear-gradient(90deg, #8a2f2f, #d33); transition: width 0.3s; }

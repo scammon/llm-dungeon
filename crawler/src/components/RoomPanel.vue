@@ -11,10 +11,11 @@
     <div v-if="room.npcs.length" class="row npcs">
       <button
         v-for="(n, i) in room.npcs" :key="i"
-        class="btn btn-small"
+        class="btn btn-small npc-btn"
         :disabled="busy"
         @click="$emit('act', { type: 'talk', npc: n.name })"
       >
+        <SpriteImg :file="npcSprite(n.role)" :size="30" />
         💬 {{ n.name }} <span class="muted">({{ n.role }})</span>
         <span v-if="n.discount" class="discount">-{{ n.discount }}%</span>
       </button>
@@ -71,14 +72,19 @@
 </template>
 
 <script>
+import SpriteImg from './SpriteImg.vue'
+import { npcSprite } from '../helpers'
+
 export default {
   name: 'RoomPanel',
+  components: { SpriteImg },
   props: {
     room: { type: Object, required: true },
     busy: { type: Boolean, default: false },
   },
   emits: ['act', 'move'],
   data() { return { text: '' } },
+  methods: { npcSprite },
   methods: {
     send() {
       const t = this.text.trim()
@@ -105,6 +111,7 @@ export default {
   font-style: italic;
 }
 .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.npc-btn { display: inline-flex; align-items: center; gap: 6px; }
 .tag {
   font-size: 13px;
   padding: 3px 10px;

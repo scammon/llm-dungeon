@@ -70,6 +70,13 @@
             @move-door="moveDoorN"
             @interact="onInteract"
           />
+          <RoomScene
+            v-if="snap.room && !snap.combat"
+            :room="snap.room"
+            :busy="busy"
+            @talk="n => act({ type: 'talk', npc: n.name })"
+            @examine="m => act({ type: 'examine', text: m.name })"
+          />
           <CombatPanel
             v-if="snap.combat"
             ref="combat"
@@ -114,6 +121,7 @@
 import { ref, watch, computed, onMounted, onBeforeUnmount } from 'vue'
 import HubPanel from './HubPanel.vue'
 import DungeonCanvas from './DungeonCanvas.vue'
+import RoomScene from './RoomScene.vue'
 import RoomPanel from './RoomPanel.vue'
 import CombatPanel from './CombatPanel.vue'
 import PackPanel from './PackPanel.vue'
@@ -135,7 +143,7 @@ const DIR_VEC = {
 
 export default {
   name: 'GameView',
-  components: { HubPanel, DungeonCanvas, RoomPanel, CombatPanel, PackPanel, FeedPanel, PlayerHud },
+  components: { HubPanel, DungeonCanvas, RoomScene, RoomPanel, CombatPanel, PackPanel, FeedPanel, PlayerHud },
   props: {
     game: { type: Object, required: true },
   },
