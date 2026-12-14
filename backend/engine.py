@@ -326,16 +326,41 @@ class Engine:
             "feed": list(self.feed),
         }
 
+    @staticmethod
+    def _normalize_floors(floors):
+        """JSONB round-trips turn int dict keys into strings. Room ids are
+        always int (gen.make_floor), so rebuild each floor's rooms dict with
+        int keys — otherwise `current`/`connections` lookups KeyError after a
+        cold-start restore from the database."""
+        for floor in floors or []:
+            rooms = floor.get("rooms")
+            if not rooms:
+                continue
+            fixed = {}
+            for k, v in rooms.items():
+                try:
+                    fixed[int(k)] = v
+                except (TypeError, ValueError):
+                    fixed[k] = v
+            floor["rooms"] = fixed
+        return floors
+
     @classmethod
     def restore(cls, meta, narrator, state):
         g = state
         eng = cls(meta, narrator, seed=None)
         eng.ended = g["ended"]
-        eng.floors = g["floors"]
+        eng.floors = cls._normalize_floors(g["floors"])
         eng.depth = g["depth"]
         eng.floor = eng.floors[eng.depth - 1]
-        eng.current = g["current"]
-        eng.prev_room = g["prev_room"]
+        cur = g["current"]
+        if isinstance(cur, str) and cur.isdigit():
+            cur = int(cur)
+        eng.current = cur
+        prev = g["prev_room"]
+        if isinstance(prev, str) and prev.isdigit():
+            prev = int(prev)
+        eng.prev_room = prev
         rs = g["rng"]
         eng.rng.setstate((rs[0], tuple(rs[1]), rs[2]))
         if g.get("player"):

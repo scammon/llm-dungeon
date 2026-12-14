@@ -194,19 +194,26 @@ def test_snapshot_shape():
 
 
 def test_persistence_roundtrip():
+    import json
     eng = make_run()
     room = goto_npc_room(eng)
     npc = next(n for n in room["npcs"] if n["alive"])
     npc["rapport"] = 3
     npc.setdefault("history", []).append({"who": "player", "text": "hi"})
     npc["quest"] = eng._make_quest("item")
-    state = eng.to_state()
+    # JSON round-trip mimics the Postgres JSONB column (int keys -> strings)
+    state = json.loads(json.dumps(eng.to_state()))
     eng2 = Engine.restore(MetaSave(), Narrator(enabled=False), state)
+    # must not KeyError and must resolve the current room
+    snap = eng2.snapshot()
+    check(snap["room"]["depth"] == eng2.depth, "restored room resolves")
     room2 = eng2.floor["rooms"][eng2.current]
     npc2 = next(n for n in room2["npcs"] if n["alive"])
     check(npc2["rapport"] == 3, "rapport persists")
     check(npc2.get("quest") is not None, "quest persists")
     check(npc2.get("history"), "history persists")
+    # room keys are back to int after normalization
+    check(all(isinstance(k, int) for k in eng2.floor["rooms"]), "room keys int")
 
 
 class _StubNarrator:
